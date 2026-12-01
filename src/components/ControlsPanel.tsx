@@ -75,20 +75,25 @@ export function ControlsPanel({ sim }: { sim: Simulation }) {
             ] as const
           ).map(([mode, label, hint]) => {
             const active = sim.mode === mode;
+            // Backend mode relies on the dev server's /api proxy, so the static
+            // build (e.g. the GitHub Pages demo) can't use it.
+            const unavailable = mode === 'remote' && !import.meta.env.DEV;
             return (
               <button
                 key={mode}
                 type="button"
                 role="radio"
                 aria-checked={active}
+                disabled={unavailable}
+                title={unavailable ? 'Clone the repo and run it locally to use the backend' : undefined}
                 onClick={() => sim.setMode(mode)}
                 className={`rounded-md px-2 py-2 text-center transition-colors ${
                   active ? 'bg-slate-800 font-medium text-slate-100' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                } ${unavailable ? 'cursor-not-allowed opacity-60 hover:text-slate-400' : ''}`}
               >
                 {label}
                 <div className={`mt-0.5 font-mono text-[10px] ${active ? 'text-emerald-400' : 'text-slate-500'}`}>
-                  {active ? '● active' : hint}
+                  {active ? '● active' : unavailable ? 'run locally' : hint}
                 </div>
               </button>
             );
