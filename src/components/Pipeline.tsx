@@ -4,7 +4,7 @@ import { ALGORITHM_INFO } from '../data/algorithmInfo';
 import { useAnimationFrame } from '../hooks/useAnimationFrame';
 import { INBOUND_TRAVEL_MS, type ParticlePhase, type Simulation } from '../hooks/useSimulation';
 import { LeakyBucketViz } from './visualizers/LeakyBucketViz';
-import { RemoteBackendViz } from './visualizers/RemoteBackendViz';
+import { RemoteBackendViz, type RemoteGauge } from './visualizers/RemoteBackendViz';
 import { TokenBucketViz } from './visualizers/TokenBucketViz';
 import { WindowTimelineViz } from './visualizers/WindowTimelineViz';
 
@@ -112,6 +112,28 @@ function Node({ x, y, label, sub, accent }: { x: number; y: number; label: strin
   );
 }
 
+function remoteGauge(sim: Simulation): RemoteGauge {
+  const { params } = sim;
+  const lastRemaining = sim.getRemoteStats().lastRemaining;
+  switch (sim.algorithm) {
+    case 'token-bucket':
+      return { label: 'tokens left', value: lastRemaining, capacity: params.tokenBucket.capacity, hint: 'after last 200' };
+    case 'leaky-bucket':
+      // The gateway's `remaining` is from when a request was accepted, which is
+      // stale by the time its queue wait ends. Show the live queue instead:
+      // this simulator's requests still waiting for their departure slot.
+      return {
+        label: 'in queue',
+        value: sim.particles.filter((p) => p.phase === 'waiting').length,
+        capacity: params.leakyBucket.capacity,
+        hint: 'waiting for a slot',
+      };
+    case 'fixed-window':
+    case 'sliding-window-log':
+      return { label: 'left in window', value: lastRemaining, capacity: params.window.maxRequests, hint: 'after last 200' };
+  }
+}
+
 /** The rate limiter box. Re-renders every frame to show live internal state. */
 function Gateway({ sim, g }: { sim: Simulation; g: Geometry }) {
   useAnimationFrame();
@@ -125,7 +147,7 @@ function Gateway({ sim, g }: { sim: Simulation; g: Geometry }) {
     else if (s.kind === 'leaky-bucket') body = <LeakyBucketViz state={s} />;
     else body = <WindowTimelineViz state={s} now={snap.now} log={sim.getDecisionLog()} width={innerWidth} />;
   } else if (sim.mode === 'remote') {
-    body = <RemoteBackendViz stats={sim.getRemoteStats()} capacity={sim.params.tokenBucket.capacity} />;
+    body = <RemoteBackendViz stats={sim.getRemoteStats()} gauge={remoteGauge(sim)} />;
   }
 
   return (

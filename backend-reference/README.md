@@ -30,21 +30,24 @@ interleaving, and it costs one network round trip.
 
 | Algorithm | Redis data structure | Script operations |
 |---|---|---|
-| Token Bucket | Hash `{tokens, ts}` | `HMGET` → refill → `HSET` + `PEXPIRE` (see `TokenBucket.lua`) |
-| Leaky Bucket (meter) | Hash `{level, ts}` | same shape as token bucket, inverted |
-| Fixed Window | String counter per window key `rl:fw:{id}:{floor(now/window)}` | `INCR` + `PEXPIRE` on first hit |
-| Sliding Window Log | Sorted set (score = timestamp) | `ZREMRANGEBYSCORE` → `ZCARD` → `ZADD` + `PEXPIRE` |
+| Token Bucket | Hash `{tokens, ts}` | `HMGET` → refill → `HSET` + `PEXPIRE` ([`TokenBucket.lua`](TokenBucket.lua)) |
+| Leaky Bucket (queue) | Hash `{next}`: time the next request may leave | `HGET` → take the next slot or reject → `HSET` + `PEXPIRE` ([`LeakyBucket.lua`](LeakyBucket.lua)) |
+| Fixed Window | Hash `{start, count}` for the current window | `HMGET` → reset if the window rolled over → `HSET` + `PEXPIREAT` ([`FixedWindow.lua`](FixedWindow.lua)) |
+| Sliding Window Log | Sorted set (score = timestamp) | `ZREMRANGEBYSCORE` → `ZCARD` → `ZADD` + `PEXPIRE` ([`SlidingWindowLog.lua`](SlidingWindowLog.lua)) |
 
 Notes:
 
 - Use `TIME` inside the script instead of passing the clock from the gateway,
   so clock skew between instances does not matter.
 - Wrap the client id in a hash tag (`rl:tb:{client-42}`) so Redis Cluster keeps
-  all of a client's keys on one slot.
-- A queueing Leaky Bucket (the one shown in the simulator) needs a worker to
-  drain the queue. In a gateway it is usually modeled as a *meter* instead: the
-  script computes when the request may proceed and the middleware either delays
-  it (`Task.Delay`) up to a max wait or returns 429.
+  all of a client's keys on one slot. Each script uses one fixed key; the fixed
+  window keeps its window start in the hash rather than building a key per
+  window inside the script, which Redis Cluster wouldn't allow.
+- The queueing Leaky Bucket doesn't store the queue: each accepted request
+  takes the next departure slot (one per interval), and the queue length is
+  the backlog divided by the interval. The gateway returns the request's wait
+  as `delayMs`; a proxy in front of real traffic would hold the request
+  (`Task.Delay`) for that long instead.
 
 ## Implementation plan
 
@@ -69,7 +72,7 @@ Notes:
    - on reject, return `429` with `Retry-After` and `X-RateLimit-Limit`.
 6. **Endpoints** used by `RemoteApiProvider`:
    - `PUT  /api/rate-limit/config` sets the active algorithm and parameters
-   - `POST /api/rate-limit/evaluate` with body `{ requestId, clientId }` returns `200 { remaining }` or `429`
+   - `POST /api/rate-limit/evaluate` with body `{ requestId, clientId }` returns `200 { remaining, delayMs }` or `429`
 7. **Live state (optional)**: a SignalR hub `/hubs/limiter-state` that pushes
    the current Redis state (tokens, queue level, window count) every 100 ms,
    so the simulator can keep drawing the bucket while running remotely.

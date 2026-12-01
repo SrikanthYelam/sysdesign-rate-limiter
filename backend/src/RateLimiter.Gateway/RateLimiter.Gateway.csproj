@@ -11,8 +11,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Single source of truth for the script: the reference copy in /backend-reference. -->
-    <EmbeddedResource Include="..\..\..\backend-reference\TokenBucket.lua" LogicalName="TokenBucket.lua" />
+    <!-- Single source of truth for the scripts: the reference copies in /backend-reference. -->
+    <EmbeddedResource Include="..\..\..\backend-reference\*.lua" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>
