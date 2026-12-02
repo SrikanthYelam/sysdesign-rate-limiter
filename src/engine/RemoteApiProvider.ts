@@ -8,7 +8,7 @@ import type { IRateLimiterProvider, ProviderSnapshot, RateLimitDecision } from '
  * REST contract:
  *   PUT  {baseUrl}/api/rate-limit/config     body: LimiterConfig
  *   POST {baseUrl}/api/rate-limit/evaluate   body: { requestId, clientId }
- *        -> 200 { remaining }                 request allowed
+ *        -> 200 { remaining, delayMs }        request allowed (Leaky Bucket: after delayMs)
  *        -> 429 + Retry-After header          request throttled
  *   Every response carries X-Instance: the gateway replica that answered.
  *
@@ -56,8 +56,21 @@ export class RemoteApiProvider implements IRateLimiterProvider {
     }
     if (!res.ok) throw new Error(`Remote limiter error: HTTP ${res.status}`);
 
-    const body = (await res.json()) as { remaining?: number };
-    return { requestId, allowed: true, statusCode: 200, remaining: body.remaining, decidedAt, servedBy };
+    const body = (await res.json()) as { remaining?: number; delayMs?: number };
+    // Leaky Bucket: the gateway assigned a departure slot `delayMs` from now.
+    // Waiting here rather than having the gateway hold the connection keeps
+    // the browser's ~6-connections-per-host limit from capping the queue.
+    const queuedMs = body.delayMs ?? 0;
+    if (queuedMs > 0) await new Promise((resolve) => setTimeout(resolve, queuedMs));
+    return {
+      requestId,
+      allowed: true,
+      statusCode: 200,
+      remaining: body.remaining,
+      queuedMs,
+      decidedAt: decidedAt + queuedMs,
+      servedBy,
+    };
   }
 
   getSnapshot(): ProviderSnapshot | null {

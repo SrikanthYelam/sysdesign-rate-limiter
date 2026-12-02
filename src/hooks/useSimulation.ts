@@ -11,7 +11,7 @@ export type ExecutionMode = 'client' | 'remote';
 
 /** What the UI can show about the remote backend, whose state lives in Redis. */
 export interface RemoteStats {
-  /** Tokens left after the most recent allowed request. */
+  /** Requests left (tokens, queue slots or window quota) after the most recent allowed request. */
   lastRemaining: number | null;
   /** Requests answered per gateway replica (X-Instance header). */
   byInstance: Map<string, number>;
@@ -111,7 +111,7 @@ function applyParticleOps(particles: Particle[], ops: ParticleOp[]): Particle[] 
 const emptySeries =(): RpsSample[] => Array.from({ length: HISTORY_SAMPLES }, () => ({ incoming: 0, allowed: 0 }));
 
 export function useSimulation() {
-  const [mode, setModeState] = useState<ExecutionMode>('client');
+  const [mode, setMode] = useState<ExecutionMode>('client');
   const [backendError, setBackendError] = useState<string | null>(null);
   const [algorithm, setAlgorithm] = useState<AlgorithmId>('token-bucket');
   const [params, setParams] = useState<AlgorithmParams>(DEFAULT_PARAMS);
@@ -145,11 +145,6 @@ export function useSimulation() {
     timers.current.add(handle);
   }, []);
 
-  /** The backend only implements Token Bucket so far. */
-  const setMode = useCallback((next: ExecutionMode) => {
-    if (next === 'remote') setAlgorithm('token-bucket');
-    setModeState(next);
-  }, []);
 
   // Cancel every pending timer on unmount.
   useEffect(() => {

@@ -44,20 +44,23 @@ npm run build      # type-check + production build
 The live demo runs the client-side engine only; backend mode needs the local
 setup below.
 
-## Distributed gateway (Phase 2, Token Bucket)
+## Distributed gateway (Phase 2)
 
-Needs the .NET 11 SDK and Docker.
+All four algorithms run in the backend too. Needs the .NET 11 SDK and Docker.
 
 ```bash
 cd backend
 docker compose up --build    # Redis + 3 gateway replicas + NGINX on http://localhost:8080
-dotnet test                  # concurrency test: 100 parallel requests across 3 instances
+dotnet test                  # concurrency tests: 100 parallel requests across 3 instances
 ```
 
-The test starts a real Redis with Testcontainers and checks that exactly
-`capacity` requests pass, however the burst is interleaved across instances.
-Replacing the atomic Lua script with a plain read-then-write makes it fail
-(all 100 requests pass).
+If port 8080 is taken, start the stack with `LB_PORT=8081 docker compose up`
+and run the simulator with the same `LB_PORT` so its proxy follows.
+
+The test starts a real Redis with Testcontainers and, for each algorithm,
+checks that exactly the limit (10) passes, however the burst is interleaved
+across instances. Replacing the atomic Lua scripts with a plain read-then-write
+makes all four fail (87 to 100 requests pass).
 
 Try it by hand once the stack is up:
 
@@ -73,9 +76,9 @@ curl -i -X POST localhost:8080/api/rate-limit/evaluate -H 'content-type: applica
 With the stack up, run `npm run dev` and pick **.NET + Redis Backend** under
 Execution Mode. The dev server proxies `/api` to `localhost:8080`, so every
 request in the pipeline becomes a real HTTP call through NGINX to one of the
-replicas. The gateway box then shows the tokens left after the last allowed
-request and how many requests each replica (`X-Instance`) answered. Only Token
-Bucket is available in this mode; the other algorithms stay client-side.
+replicas. The gateway box then shows the quota left (or, for the Leaky Bucket,
+how many requests are queued) and how many requests each replica
+(`X-Instance`) answered.
 
 ## Project layout
 
@@ -90,11 +93,11 @@ src/
   data/         "Under the Hood" reference content
 backend/
   src/RateLimiter.Gateway/        ASP.NET Core gateway: config + evaluate endpoints
-  tests/RateLimiter.Gateway.Tests/ Concurrency test across 3 instances (Testcontainers)
+  tests/RateLimiter.Gateway.Tests/ Concurrency tests across 3 instances (Testcontainers)
   docker-compose.yml, nginx.conf  Redis + 3 replicas + round-robin load balancer
 backend-reference/
-  README.md       Phase 2 plan: ASP.NET Core middleware + Redis + Lua
-  TokenBucket.lua Atomic Redis token bucket script (embedded by the gateway)
+  README.md       Phase 2 plan: ASP.NET Core + Redis + Lua
+  *.lua           One atomic Redis script per algorithm (embedded by the gateway)
 ```
 
 ## Design decisions
@@ -106,13 +109,29 @@ backend-reference/
   same moment and both allow a request. Redis runs a Lua script as one atomic
   step, so read, refill, spend and write can't interleave, and it costs a
   single round trip.
-- **A test that proves it.** The concurrency test sends 100 simultaneous
-  requests across 3 gateway instances sharing one Redis and expects exactly
-  `capacity` (10) to pass. Swapping the script for a plain read-then-write
-  lets **all 100** through, so the test genuinely catches the race.
-- **Redis owns the clock.** The script reads time with Redis `TIME` instead of
+- **A test that proves it.** For each algorithm, the concurrency test sends 100
+  simultaneous requests across 3 gateway instances sharing one Redis and
+  expects exactly the limit (10) to pass. Swapping the scripts for a plain
+  read-then-write lets **87 to 100** through, so the test genuinely catches
+  the race.
+- **Redis owns the clock.** The scripts read time with Redis `TIME` instead of
   trusting each gateway's clock, so clock skew between instances can't change
-  the refill.
+  the result.
+- **Cluster-safe keys.** Every script touches one fixed key per client, with
+  the client id in a `{hash tag}`. The fixed window stores its window start
+  next to the count instead of building a new key per window inside the
+  script, which Redis Cluster wouldn't allow.
+- **The Leaky Bucket is a schedule, not a list.** Redis stores only the time
+  the next request may leave. Each accepted request takes the next departure
+  slot, so requests leave in order, one per interval, and the queue length is
+  the backlog divided by the interval. As in NGINX `limit_req`, a request
+  holds its slot for a full interval, so a burst admits exactly `capacity`
+  however it is spread.
+- **The caller waits, not the gateway.** For a queued request the gateway
+  answers at once with `delayMs`, its slot time, and the simulator waits that
+  long. Holding the HTTP request open in the gateway would also work, and is
+  what a proxy in front of real traffic would do. But a browser allows only
+  about 6 connections per host, so the simulator could never queue more than 6.
 - **Config lives in Redis**, so a change from any instance applies to all of
   them.
 - **Connect at startup.** The first version opened the Redis connection on the

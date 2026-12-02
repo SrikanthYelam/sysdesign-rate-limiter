@@ -11,7 +11,7 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(sp =>
     options.AbortOnConnectFail = false; // keep retrying if Redis starts after the gateway
     return ConnectionMultiplexer.Connect(options);
 });
-builder.Services.AddSingleton<RedisTokenBucket>();
+builder.Services.AddSingleton<RedisRateLimiter>();
 
 var app = builder.Build();
 
@@ -27,31 +27,28 @@ app.Use(async (context, next) =>
     await next();
 });
 
-app.MapPut("/api/rate-limit/config", async (LimiterConfigRequest request, RedisTokenBucket limiter) =>
+app.MapPut("/api/rate-limit/config", async (LimiterConfig config, RedisRateLimiter limiter) =>
 {
-    if (request.Algorithm != "token-bucket")
-        return Results.BadRequest(new { error = "Only 'token-bucket' is implemented in the backend so far." });
-    if (request.Capacity is not > 0 || request.RefillRate is not > 0)
-        return Results.BadRequest(new { error = "capacity and refillRate must be greater than 0." });
+    if (config.Validate() is { } error)
+        return Results.BadRequest(new { error });
 
-    await limiter.SetConfigAsync(new TokenBucketConfig(request.Capacity.Value, request.RefillRate.Value));
+    await limiter.SetConfigAsync(config);
     return Results.NoContent();
 });
 
-app.MapPost("/api/rate-limit/evaluate", async (EvaluateRequest request, RedisTokenBucket limiter, HttpResponse response) =>
+app.MapPost("/api/rate-limit/evaluate", async (EvaluateRequest request, RedisRateLimiter limiter, HttpResponse response) =>
 {
     var result = await limiter.EvaluateAsync(string.IsNullOrEmpty(request.ClientId) ? "anonymous" : request.ClientId);
+    // delayMs > 0 only for the Leaky Bucket: the request is queued and may
+    // proceed after that long. See the README for why the caller waits.
     if (result.Allowed)
-        return Results.Ok(new { remaining = result.Remaining });
+        return Results.Ok(new { remaining = result.Remaining, delayMs = result.DelayMs });
 
     response.Headers.RetryAfter = Math.Ceiling(result.RetryAfterMs / 1000.0).ToString(CultureInfo.InvariantCulture);
     return Results.StatusCode(StatusCodes.Status429TooManyRequests);
 });
 
 app.Run();
-
-/// <summary>Same shape as the front end's LimiterConfig; only token-bucket fields are used so far.</summary>
-public sealed record LimiterConfigRequest(string Algorithm, int? Capacity, double? RefillRate);
 
 public sealed record EvaluateRequest(string? RequestId, string? ClientId);
 

@@ -6,6 +6,7 @@ export default defineConfig({
   server: {
     // Backend mode: forward API calls to the NGINX load balancer from
     // backend/docker-compose.yml, so the browser stays on one origin (no CORS).
-    proxy: { '/api': 'http://localhost:8080' },
+    // LB_PORT must match the one the compose stack was started with.
+    proxy: { '/api': `http://localhost:${process.env.LB_PORT ?? 8080}` },
   },
 });

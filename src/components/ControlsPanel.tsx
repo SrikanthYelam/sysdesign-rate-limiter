@@ -106,20 +106,16 @@ export function ControlsPanel({ sim }: { sim: Simulation }) {
         <div className="space-y-2" role="radiogroup">
           {ALGORITHM_ORDER.map((id) => {
             const selected = id === algorithm;
-            // The backend only implements Token Bucket so far.
-            const unavailable = sim.mode === 'remote' && id !== 'token-bucket';
             return (
               <button
                 key={id}
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                disabled={unavailable}
-                title={unavailable ? 'Not implemented in the backend yet; switch to Client-Side Engine' : undefined}
                 onClick={() => setAlgorithm(id)}
                 className={`relative w-full rounded-lg border px-3 py-2.5 text-left transition-colors ${
                   selected ? 'border-sky-500/60 bg-sky-500/10' : 'border-slate-800 bg-slate-900/40 hover:border-slate-700'
-                } ${unavailable ? 'cursor-not-allowed opacity-40 hover:border-slate-800' : ''}`}
+                }`}
               >
                 <div className="flex items-center gap-2">
                   <span
@@ -131,9 +127,7 @@ export function ControlsPanel({ sim }: { sim: Simulation }) {
                   </span>
                   <span className="text-sm font-medium text-slate-100">{ALGORITHM_INFO[id].name}</span>
                 </div>
-                <div className="mt-0.5 pl-[22px] text-xs text-slate-500">
-                  {unavailable ? 'Client-side engine only' : ALGORITHM_INFO[id].tagline}
-                </div>
+                <div className="mt-0.5 pl-[22px] text-xs text-slate-500">{ALGORITHM_INFO[id].tagline}</div>
               </button>
             );
           })}
@@ -218,7 +212,7 @@ export function ControlsPanel({ sim }: { sim: Simulation }) {
         )}
         <p className="text-[11px] leading-relaxed text-slate-500">
           {sim.mode === 'remote'
-            ? 'Changes are sent to the backend and apply to every gateway instance. Tokens already in Redis are kept.'
+            ? 'Changes are sent to the backend and apply to every gateway instance. Limiter state already in Redis is kept.'
             : 'Changing a parameter resets the limiter state.'}
         </p>
       </section>
