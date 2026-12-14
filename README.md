@@ -111,6 +111,12 @@ What the numbers show:
 - **Cost is the same for all four.** Each decision is one Lua script and one
   Redis round trip. The differences between rows are within run-to-run noise,
   and the tail comes from sharing one VM.
+- **99.7% is the most a 30 s test can show.** It means 309 of 310 per
+  client. Each client's first and last requests are 29.975 s apart, so the
+  bucket earns 299.75 tokens after its initial 10, and the last partial token
+  is never spent. The Fixed Window varies more between runs (97.5–100%)
+  because its windows line up with whole wall-clock seconds, so the two
+  partial windows at either end differ from run to run.
 - **The limit holds exactly under load.** About 45,000 requests were rejected
   in each run, and none got through that shouldn't have.
 - **The Sliding Window Log is the strictest.** It allows exactly 300 per
