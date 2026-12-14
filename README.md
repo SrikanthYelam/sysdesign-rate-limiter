@@ -80,6 +80,46 @@ replicas. The gateway box then shows the quota left (or, for the Leaky Bucket,
 how many requests are queued) and how many requests each replica
 (`X-Instance`) answered.
 
+### Load test
+
+A [k6](https://k6.io) script drives the running stack from inside the Compose
+network, so there is nothing to install:
+
+```bash
+docker compose run --rm -e ALGO=token-bucket k6    # or leaky-bucket, fixed-window, sliding-window-log
+```
+
+50 clients send 2,000 requests/s in total for 30 s, four times their limit.
+Every algorithm is set to the same limit of 10 requests/s per client. That
+makes the right number of 200s predictable: at most 10 + 10 × 30 = 310 per
+client, 15,500 in all. **Accuracy** is the share of that ceiling that got
+through. Too low means the limiter is stricter than configured. Above 100%
+would mean it leaks.
+
+Medians of three runs on a laptop (Docker Desktop, 8 CPUs, with k6, NGINX, the
+3 replicas and Redis all on the same VM):
+
+| Algorithm | Throughput | p50 | p95 | p99 | Allowed / ceiling | Errors |
+|---|---|---|---|---|---|---|
+| Token Bucket | 1,999 req/s | 1.8 ms | 16 ms | 51 ms | 15,450 / 15,500 (99.7%) | 0 |
+| Leaky Bucket | 1,999 req/s | 1.9 ms | 20 ms | 58 ms | 15,450 / 15,500 (99.7%) | 0 |
+| Fixed Window | 1,993 req/s | 1.9 ms | 19 ms | 75 ms | 15,453 / 15,500 (99.7%) | 0 |
+| Sliding Window Log | 1,998 req/s | 1.8 ms | 25 ms | 68 ms | 15,000 / 15,500 (96.8%) | 0 |
+
+What the numbers show:
+
+- **Cost is the same for all four.** Each decision is one Lua script and one
+  Redis round trip. The differences between rows are within run-to-run noise,
+  and the tail comes from sharing one VM.
+- **The limit holds exactly under load.** About 45,000 requests were rejected
+  in each run, and none got through that shouldn't have.
+- **The Sliding Window Log is the strictest.** It allows exactly 300 per
+  client (15,000): never more than 10 in *any* rolling second. The others let
+  one extra burst or window's worth through (310).
+- **It stays accurate past saturation.** Token Bucket at 4,000 req/s still had
+  a 4 ms p50. At 6,000 req/s the setup saturates (5,641 req/s served, p50
+  25 ms), but accuracy stays at 99.9%.
+
 ## Project layout
 
 ```
@@ -95,6 +135,7 @@ backend/
   src/RateLimiter.Gateway/        ASP.NET Core gateway: config + evaluate endpoints
   tests/RateLimiter.Gateway.Tests/ Concurrency tests across 3 instances (Testcontainers)
   docker-compose.yml, nginx.conf  Redis + 3 replicas + round-robin load balancer
+  loadtest/                       k6 script (run through Compose)
 backend-reference/
   README.md       Phase 2 plan: ASP.NET Core + Redis + Lua
   *.lua           One atomic Redis script per algorithm (embedded by the gateway)
