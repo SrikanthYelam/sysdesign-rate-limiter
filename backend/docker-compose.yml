@@ -23,3 +23,12 @@ services:
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on: [gateway]
+
+  # Load test, only on demand: docker compose run --rm -e ALGO=token-bucket k6
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: [loadtest]
+    volumes:
+      - ./loadtest:/scripts:ro
+    command: run /scripts/rate-limit.js
+    depends_on: [lb]
